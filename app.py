@@ -9,14 +9,12 @@ from reportlab.lib.units import inch
 from reportlab.pdfgen import canvas
 from reportlab.platypus import Table, TableStyle
 
-# Configuración de página
 st.set_page_config(
     page_title="Generador de Quedan | Transportes CALPI",
     page_icon="📄",
     layout="wide"
 )
 
-# --- DATOS FIJOS DE LA EMPRESA (SEGÚN PLANTILLA OFICIAL) ---
 EMPRESA_NOMBRE = "TRANSPORTES CALPI, S.A. DE C.V."
 EMPRESA_DIRECCION = "8ª Porción Hacienda El Ángel, Polígono No. 9, Lote 8-B, Apopa, San Salvador."
 EMPRESA_TELEFONO = "+503 2530-1300"
@@ -32,38 +30,34 @@ DIAS_ES = {
 }
 
 def fecha_larga_es(fecha_val) -> str:
-    """Convierte fecha a formato: 'viernes, 4 de julio de 2025'"""
     if pd.isna(fecha_val):
         return "Fecha no definida"
     if isinstance(fecha_val, str):
-        fecha_val = pd.to_datetime(fecha_val, dayfirst=True)
+        fecha_val = pd.to_datetime(fecha_val, dayfirst=True, errors="coerce")
+    if pd.isna(fecha_val):
+        return "Fecha no definida"
     dia_sem = DIAS_ES[fecha_val.weekday()]
     mes = MESES_ES[fecha_val.month]
     return f"{dia_sem}, {fecha_val.day} de {mes} de {fecha_val.year}"
 
 def fecha_corta(fecha_val) -> str:
-    """Convierte fecha a formato D/M/YYYY como en la plantilla."""
     if pd.isna(fecha_val):
         return ""
     if isinstance(fecha_val, str):
-        fecha_val = pd.to_datetime(fecha_val, dayfirst=True)
+        fecha_val = pd.to_datetime(fecha_val, dayfirst=True, errors="coerce")
+    if pd.isna(fecha_val):
+        return ""
     return f"{fecha_val.day}/{fecha_val.month}/{fecha_val.year}"
 
 def calcular_viernes_pago(fecha_venc) -> pd.Timestamp:
-    """
-    Calcula el viernes de pago según política de CALPI:
-    - Si vence viernes (weekday == 4), paga ese mismo viernes.
-    - Si vence otro día, traslada al viernes inmediato siguiente.
-    """
     if pd.isna(fecha_venc):
         return pd.NaT
     dias_hasta_viernes = (4 - fecha_venc.weekday()) % 7
     return fecha_venc + timedelta(days=dias_hasta_viernes)
 
 def detectar_columnas(df: pd.DataFrame) -> dict:
-    """Detecta columnas del exportable nativo de Business Central 365."""
-    cols = {c.strip(): c for c in df.columns}
-    
+    cols = {str(c).strip(): c for c in df.columns}
+
     def buscar(exactos, parciales):
         for ex in exactos:
             for c_clean, c_orig in cols.items():
@@ -78,40 +72,35 @@ def detectar_columnas(df: pd.DataFrame) -> dict:
     return {
         "reg_no": buscar(["Nº"], ["Nº"]),
         "tipo_doc": buscar(["Tipo de Documento"], ["Tipo de Documento"]),
-        "cod_prov": buscar(["Nº proveedor", "Codigo de proveedor"], ["proveedor"]),
+        "cod_prov": buscar(["Nº proveedor", "Codigo de proveedor", "Código de proveedor"], ["proveedor"]),
         "nom_prov": buscar(["Proveedor", "Nombre de proveedor"], ["Proveedor"]),
-        "factura": buscar(["Nº factura proveedor", "Factura (s) No"], ["factura"]),
+        "factura": buscar(["Nº factura proveedor", "Factura (s) No"], ["factura", "documento"]),
         "importe_sin_iva": buscar(["Importe"], ["Importe"]),
-        "importe_iva": buscar(["Importe IVA incl.", "Monto"], ["IVA incl", "Monto"]),
+        "importe_iva": buscar(["Importe IVA incl.", "Monto"], ["IVA incl", "Monto", "Importe"]),
         "importe_pendiente": buscar(["Importe pendiente"], ["pendiente"]),
         "fecha_reg": buscar(["Fecha registro"], ["registro"]),
-        "fecha_fact": buscar(["Fecha emisión documento", "Fecha de Factura"], ["emisión", "Factura"]),
+        "fecha_fact": buscar(["Fecha emisión documento", "Fecha de Factura"], ["emisión", "emision", "Factura"]),
         "fecha_venc": buscar(["Fecha vencimiento", "Fecha de vencimiento"], ["vencimiento"]),
         "divisa": buscar(["Cód. divisa"], ["divisa"]),
     }
 
 def dibujar_quedan_en_canvas(c: canvas.Canvas, grupo: dict, fecha_emision_str: str):
-    """Dibuja una página tamaño Carta replicando el diseño oficial de Transportes CALPI."""
-    width, height = letter  # 612 x 792 pts
+    width, height = letter
     margen_izq = 0.65 * inch
     margen_der = width - 0.65 * inch
 
-    # 1. Encabezado Empresa
     c.setFont("Helvetica-Bold", 11)
     c.drawString(margen_izq, height - 0.65 * inch, EMPRESA_NOMBRE)
-    
+
     c.setFont("Helvetica", 10)
     c.drawString(margen_izq, height - 0.85 * inch, EMPRESA_DIRECCION)
 
-    # 2. Número de Quedan (Derecha)
     c.setFont("Helvetica-Bold", 13)
     c.drawRightString(margen_der, height - 1.15 * inch, f"No.  {grupo['numero_quedan']}")
 
-    # 3. Teléfono
     c.setFont("Helvetica", 10)
     c.drawString(margen_izq, height - 1.45 * inch, f"No. Telefono:   {EMPRESA_TELEFONO}")
 
-    # 4. Código Proveedor (con resaltado verde institucional) y Monto Total
     y_cod = height - 1.85 * inch
     c.setFont("Helvetica", 10)
     c.drawString(margen_izq, y_cod, "Codigo Proveedor:")
@@ -126,32 +115,27 @@ def dibujar_quedan_en_canvas(c: canvas.Canvas, grupo: dict, fecha_emision_str: s
     c.setFont("Helvetica", 10)
     c.drawCentredString(box_x + box_w / 2, y_cod, cod_txt)
 
-    # Monto Total a la derecha
     total_monto = grupo["total_monto"]
     c.setFont("Helvetica-Bold", 13)
     c.drawRightString(margen_der - 1.15 * inch, y_cod, "Por:   $")
     c.drawRightString(margen_der, y_cod, f"{total_monto:,.2f}")
 
-    # 5. Bloque "A Favor de:"
     y_favor = height - 2.22 * inch
     c.setFont("Helvetica", 10)
     c.drawString(margen_izq + 0.25 * inch, y_favor, "A Favor de:")
-    
+
     y_prov = height - 2.42 * inch
     c.setFont("Helvetica", 10)
     nombre_prov = str(grupo["nombre_proveedor"]).strip()
     c.drawString(margen_izq + 0.25 * inch, y_prov, nombre_prov[:75])
 
-    # Línea divisoria debajo del proveedor
     c.setLineWidth(1)
     c.line(margen_izq, y_prov - 0.06 * inch, margen_der - 1.1 * inch, y_prov - 0.06 * inch)
 
-    # 6. Leyenda de recepción
     y_leyenda = height - 2.75 * inch
     c.setFont("Helvetica", 10)
     c.drawString(margen_izq + 0.25 * inch, y_leyenda, "Quedan en nuestro poder para su revisión y pago:")
 
-    # 7. Tabla de Facturas / DTEs
     filas_tabla = [["Factura (s) No.", "Monto", "Fecha Factura"]]
     for item in grupo["facturas"]:
         filas_tabla.append([
@@ -183,32 +167,28 @@ def dibujar_quedan_en_canvas(c: canvas.Canvas, grupo: dict, fecha_emision_str: s
     ])
     tabla.setStyle(estilo)
 
-    w_tab, h_tab = tabla.wrapOn(c, width, height)
+    _, h_tab = tabla.wrapOn(c, width, height)
     y_tabla = y_leyenda - 0.35 * inch - h_tab
     if y_tabla < 3.25 * inch:
         y_tabla = 3.25 * inch
     tabla.drawOn(c, margen_izq + 0.25 * inch, y_tabla)
 
-    # 8. Bloque Inferior: Fecha de Cancelación, Fecha de Emisión y Cláusula Legal
     y_cancel = 2.95 * inch
     c.setFont("Helvetica", 10)
     c.drawString(margen_izq, y_cancel, "La (s) cual(es) sera(n) Cancelada(s) el dia:")
     c.drawRightString(margen_der - 0.25 * inch, y_cancel, grupo["fecha_pago_larga"])
 
-    # Fecha de emisión del Quedan
     y_emision = 2.60 * inch
     c.drawString(margen_izq + 0.45 * inch, y_emision, fecha_emision_str)
 
-    # Cláusula legal
     y_legal = 2.25 * inch
     c.setFont("Helvetica", 9.5)
     c.drawString(margen_izq + 0.25 * inch, y_legal, "ESTE DOCUMENTO PIERDE SU VALOR AL EFECTUARSE EL RESPECTIVO PAGO")
 
-    # 9. Horarios y Políticas de Atención
     y_hor_top = 1.80 * inch
     c.setFont("Helvetica", 9.5)
     c.drawString(margen_izq + 3.85 * inch, y_hor_top, "8:00 A.M. - 12:00 PM")
-    
+
     y_hor_mid = 1.60 * inch
     c.drawString(margen_izq + 0.25 * inch, y_hor_mid, "Emision de Quedan: de Lunes a Jueves.")
     c.drawString(margen_izq + 2.95 * inch, y_hor_mid, "Hora:")
@@ -220,7 +200,6 @@ def dibujar_quedan_en_canvas(c: canvas.Canvas, grupo: dict, fecha_emision_str: s
     c.setFont("Helvetica", 9.5)
     c.drawString(margen_izq + 3.85 * inch, y_dia_pago, "únicamente los viernes.")
 
-    # 10. Firma y Sello
     y_sello = 0.85 * inch
     c.setFont("Helvetica", 10)
     c.drawCentredString(margen_izq + 3.4 * inch, y_sello, "Sello")
@@ -230,7 +209,6 @@ def dibujar_quedan_en_canvas(c: canvas.Canvas, grupo: dict, fecha_emision_str: s
     c.drawCentredString(margen_izq + 1.175 * inch, y_linea_firma - 0.16 * inch, "FIRMA")
 
 def generar_pdf_unico(grupos: list, fecha_emision_str: str) -> bytes:
-    """Genera un único PDF multipágina (1 página por Quedan)."""
     buffer = io.BytesIO()
     c = canvas.Canvas(buffer, pagesize=letter)
     for g in grupos:
@@ -241,7 +219,13 @@ def generar_pdf_unico(grupos: list, fecha_emision_str: str) -> bytes:
     return buffer.getvalue()
 
 def generar_zip_individuales(grupos: list, fecha_emision_str: str) -> bytes:
-    """Genera un archivo ZIP con un PDF independiente por cada Quedan/Proveedor."""
     zip_buffer = io.BytesIO()
     with zipfile.ZipFile(zip_buffer, "w", zipfile.ZIP_DEFLATED) as zf:
         for g in grupos:
+            pdf_bytes = generar_pdf_unico([g], fecha_emision_str)
+            prov_limpio = "".join(
+                ch for ch in str(g["nombre_proveedor"]) if ch.isalnum() or ch in (" ", "_")
+            ).strip()
+            prov_limpio = prov_limpio.replace(" ", "_")[:35]
+            fecha_tag = g["fecha_corte_str"]
+            nombre_archivo = f"{g['numero_quedan']}_{g['codigo_proveedor']}_{prov_limpio}_{fecha_tag}.pdf"
